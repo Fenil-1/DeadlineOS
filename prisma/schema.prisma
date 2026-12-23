@@ -1,0 +1,92 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum SyncStatus {
+  PENDING
+  SYNCING
+  IDLE
+  ERROR
+  REAUTH_REQUIRED
+  DISCONNECTED
+}
+
+model User {
+  id        String         @id @default(cuid())
+  email     String         @unique
+  name      String?
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+  accounts  EmailAccount[]
+}
+
+model EmailAccount {
+  id                    String     @id @default(cuid())
+  userId                String
+  provider              String     @default("gmail")
+  gmailAddress          String
+  encryptedRefreshToken String?
+  historyId             String?
+  // Cursor taken when a window import began, kept so an interrupted import can resume.
+  pendingHistoryId      String?
+  lastSyncedAt          DateTime?
+  syncStatus            SyncStatus @default(PENDING)
+  lastSyncError         String?
+  // Database-backed mutex shared by the web app and the worker.
+  syncLockToken         String?
+  syncLockedAt          DateTime?
+  createdAt             DateTime   @default(now())
+  updatedAt             DateTime   @updatedAt
+  user                  User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emails                Email[]
+
+  @@unique([userId, provider, gmailAddress])
+}
+
+model Email {
+  id                String            @id @default(cuid())
+  accountId         String
+  gmailMessageId    String
+  gmailThreadId     String
+  sender            String
+  recipient         String
+  cc                String?
+  subject           String?
+  snippet           String
+  textBody          String?
+  sanitizedHtmlBody String?
+  receivedAt        DateTime
+  isUnread          Boolean
+  hasAttachments    Boolean           @default(false)
+  // Words that marked this email as deadline-related; null if none.
+  deadlineMatch     String?
+  dueAt             DateTime?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  account           EmailAccount      @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  attachments       EmailAttachment[]
+
+  @@unique([accountId, gmailMessageId])
+  @@index([accountId, receivedAt(sort: Desc)])
+  @@index([accountId, isUnread])
+  @@index([sender(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@index([subject(ops: raw("gin_trgm_ops"))], type: Gin)
+}
+
+model EmailAttachment {
+  id                String  @id @default(cuid())
+  emailId           String
+  // Null for small parts Gmail returns inline without an attachment ID.
+  gmailAttachmentId String?
+  filename          String
+  mimeType          String
+  size              Int
+  email             Email   @relation(fields: [emailId], references: [id], onDelete: Cascade)
+
+  @@index([emailId])
+}
